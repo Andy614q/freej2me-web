@@ -313,12 +313,12 @@
         name: 'FASE 1 – O COMEÇO',
         spawn: [40, 320], door: [730, 310],
         platforms: [
-          { x: 0, y: 370, w: 260, h: 80 },
-          { x: 320, y: 370, w: 180, h: 80 },
-          { x: 560, y: 370, w: 240, h: 80 }
+          { x: 0, y: 370, w: 300, h: 80 },
+          { x: 345, y: 370, w: 210, h: 80 },
+          { x: 600, y: 370, w: 200, h: 80 }
         ],
-        spikes: [{ x: 390, y: 350, w: 30, h: 20 }],
-        coins: [{ x: 290, y: 300 }, { x: 530, y: 290 }]
+        spikes: [{ x: 435, y: 350, w: 24, h: 20 }],
+        coins: [{ x: 322, y: 295 }, { x: 577, y: 295 }]
       },
       {
         name: 'FASE 2 – PRIMEIRA SURPRESA',
@@ -472,7 +472,7 @@
 
     let currentLevelIdx = 0;
     let mode = 'menu'; // menu | playing | win
-    let player, platforms, spikes, coins, door, startTime, elapsed, particles, screenShake, t;
+    let player, platforms, spikes, coins, door, startTime, elapsed, particles, screenShake, t, coyoteTimer;
     const keys = { left: false, right: false, jump: false };
 
     function initLevel(idx) {
@@ -488,6 +488,7 @@
       particles = [];
       screenShake = 0;
       t = 0;
+      coyoteTimer = 0;
       updateHud();
     }
 
@@ -547,15 +548,17 @@
         }
       }
 
-      // Movimento
-      const speed = 4.3;
+      // Movimento + coyote time (tolerância de ~110ms ao sair da beirada)
+      const speed = 4.7;
       player.vx = (keys.right ? speed : 0) - (keys.left ? speed : 0);
-      if (keys.jump && player.onGround) {
-        player.vy = -10.8;
+      if (coyoteTimer > 0) coyoteTimer -= 16.6;
+      if (keys.jump && (player.onGround || coyoteTimer > 0)) {
+        player.vy = -12.6;
         player.onGround = false;
+        coyoteTimer = 0;
         sfxJump();
       }
-      player.vy += 0.56;
+      player.vy += 0.48;
       if (player.vy > 13) player.vy = 13;
 
       // Colisão X
@@ -571,6 +574,7 @@
       }
 
       // Colisão Y
+      const wasOnGround = player.onGround;
       player.onGround = false;
       player.y += player.vy;
       for (const p of platforms) {
@@ -585,6 +589,12 @@
             player.vy = 0;
           }
         }
+      }
+      if (wasOnGround && !player.onGround && player.vy >= 0) {
+        coyoteTimer = 110;
+      }
+      if (player.onGround) {
+        coyoteTimer = 110;
       }
 
       // Queda
