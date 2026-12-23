@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Salto Neon</title>
+<meta name="claude:search" content="Salto Neon é um jogo de plataforma em que um cubo corre sozinho e a pessoa toca para pular. Tem 10 fases, música e efeitos sonoros, estrelas para coletar e visual neon.">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#0b0820;color:#fff;font:16px system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
+canvas{display:block;width:100%;height:100%}
+#menu{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#0b0820e8;text-align:center;padding:16px;overflow:auto}
+h1{margin:0;font-size:40px;color:#3ff;text-shadow:0 0 16px #3ff}
+p{margin:0;max-width:320px}
+#grid{display:grid;grid-template-columns:repeat(5,56px);gap:10px}
+button{font:bold 18px system-ui;color:#fff;background:#1b1550;border:2px solid #3ff;border-radius:12px;padding:8px 14px;cursor:pointer}
+#grid button{height:60px;padding:0}
+#grid small{display:block;font-size:10px;color:#ff5}
+button:disabled{opacity:.35;border-color:#888}
+.top{position:fixed;top:10px;right:10px;display:flex;gap:8px}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="menu"><h1>SALTO NEON</h1><p id="msg">Toque para pular. Segure para continuar pulando.</p><div id="grid"></div></div>
+<div class="top"><button id="mute">🔊</button><button id="home">☰</button></div>
+<script>
+// [nome, velocidade, cor do céu, cor neon, gravidade (tempo do pulo), nota base, bpm]
+const L=[
+['Cidade',6,'#14104a','#3ff',.56,45,112],['Parque',6.3,'#062e22','#5f8',.56,48,116],
+['Deserto',6.6,'#3a1d08','#fb4',.56,43,120],['Caverna',6.9,'#1a1024','#c8f',.56,41,124],
+['Oceano',7.2,'#04243f','#4bf',.64,46,118],['Gelo',7.5,'#12304a','#cff',.56,50,130],
+['Vulcão',7.8,'#3b0808','#f63',.56,40,136],['Fábrica',8.1,'#1d1d22','#ff4',.54,44,140],
+['Espaço',7.8,'#03020f','#f6f',.72,47,132],['Final Neon',8.6,'#20002e','#f36',.56,45,150]];
+function build(n){
+ const [,v,,,T]=L[n];let s=n*997+13;const rnd=()=>(s=(s*16807)%2147483647)/2147483647;
+ const o=[],stars=[];let x=12;const count=14+n*3,h=2.1;
+ for(let i=0;i<count;i++){
+  const kinds=['S','S','B'];if(n>0)kinds.push('P');if(n>1)kinds.push('B','P');
+  const k=kinds[rnd()*kinds.length|0];let w=1;
+  if(k=='S'){const max=n<1?1:(v*T*.845>3.6&&n>4?3:2);w=1+(rnd()*max|0)}
+  if(k=='P')w=v*T>4?2+(rnd()*2|0):2;
+  if(k=='B')w=2+(rnd()*4|0);
+  o.push({k,x,w});
+  if(i==(count>>2)||i==(count>>1)+1||i==(count*3>>2)+1)stars.push({x:k=='B'?x+w/2:x+w/2,y:k=='B'?2.4:h});
+  x+=w+Math.ceil(v*T)+2+(rnd()*Math.max(1,4-n*.35)|0);
+ }
+ return{o,stars,end:x+6,half:o[count>>1].x-3};
+}
+// física (em blocos); usada também nos testes
+function step(p,lv,n,dt,press){
+ const [,v,,,T]=L[n],h=2.1,v0=4*h/T,g=8*h/(T*T);
+ if(press&&p.ground){p.vy=v0;p.ground=false;p.jumped=true}
+ const py=p.y;p.x+=v*dt;p.y+=p.vy*dt-g*dt*dt/2;p.vy-=g*dt;p.ground=false;
+ const a=p.x+.1,b=p.x+.7;let pit=false;
+ for(const q of lv.o){
+  if(q.x>b+1||q.x+q.w<a-1)continue;
+  if(q.k=='S'&&b>q.x+.25&&a<q.x+q.w-.25&&p.y<.55)return true;
+  if(q.k=='P'&&a>q.x&&b<q.x+q.w)pit=true;
+  if(q.k=='B'&&b>q.x&&a<q.x+q.w&&p.y<1){
+   if(py>=.95&&p.vy<=0){p.y=1;p.vy=0;p.ground=true}else return true}
+ }
+ if(!pit&&p.y<=0){if(py<-.25)return true;p.y=0;p.vy=0;p.ground=true}
+ return p.y<-3;
+}
+if(typeof document!='undefined'){
+const $=i=>document.getElementById(i),C=$('c'),X=C.getContext('2d');
+let save={open:1,stars:{}};try{save=JSON.parse(localStorage.getItem('saltoNeon'))||save}catch(e){}
+const store=()=>{try{localStorage.setItem('saltoNeon',JSON.stringify(save))}catch(e){}};
+let W,H,U,GY;function size(){const d=devicePixelRatio||1;W=innerWidth;H=innerHeight;C.width=W*d;C.height=H*d;X.setTransform(d,0,0,d,0,0);U=Math.min(W/11.5,H/10);GY=H*.7}
+addEventListener('resize',size);size();
+let AC,master,muted=false,nextT=0,beat=0,noise;
+function audio(){
+ try{if(!AC){AC=new(window.AudioContext||window.webkitAudioContext)();master=AC.createGain();master.connect(AC.destination);
+  noise=AC.createBuffer(1,AC.sampleRate*.2,AC.sampleRate);const d=noise.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}
+ AC.resume();master.gain.value=muted?0:.6}catch(e){}
+}
+function tone(m,t,d,type,vol,slide){
+ if(!AC)return;const o=AC.createOscillator(),g=AC.createGain(),f=440*2**((m-69)/12);o.type=type;o.frequency.setValueAtTime(f,t);
+ if(slide)o.frequency.exponentialRampToValueAtTime(f*slide,t+d);
+ g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g);g.connect(master);o.start(t);o.stop(t+d)
+}
+const sfx={jump:()=>tone(62,AC.currentTime,.14,'square',.12,2),
+ star:()=>[84,88,91].forEach((m,i)=>tone(m,AC.currentTime+i*.06,.15,'triangle',.25)),
+ die:()=>tone(52,AC.currentTime,.45,'sawtooth',.3,.2),
+ win:()=>[72,76,79,84,79,84].forEach((m,i)=>tone(m,AC.currentTime+i*.12,.25,'square',.18)),
+ click:()=>tone(76,AC.currentTime,.08,'triangle',.2)};
+const play=k=>{if(AC)sfx[k]()};
+function music(){
+ if(!AC||state!='play')return;const l=L[n],dur=60/l[6]/4,root=l[5];
+ if(nextT<AC.currentTime)nextT=AC.currentTime+.05;
+ const scale=[0,3,5,7,10,12,15],prog=[0,-4,3,-2];
+ while(nextT<AC.currentTime+.15){
+  const s=beat%16,ch=prog[(beat>>4)%4];
+  if(s%4==0)tone(36,nextT,.15,'sine',.55,.35);
+  if(s%4==2){const src=AC.createBufferSource(),g=AC.createGain(),f=AC.createBiquadFilter();src.buffer=noise;f.type='highpass';f.frequency.value=6000;g.gain.setValueAtTime(.15,nextT);g.gain.exponentialRampToValueAtTime(.001,nextT+.07);src.connect(f);f.connect(g);g.connect(master);src.start(nextT);src.stop(nextT+.08)}
+  if(s%2==0)tone(root+ch+(s%8==6?12:0),nextT,dur*1.6,'sawtooth',.09);
+  const i=(s*(n+3)+(s>>2)*n)%7;
+  if((s*(n+5))%7<4)tone(root+24+ch+scale[i],nextT,dur*1.4,n%2?'triangle':'square',n%2?.13:.05);
+  nextT+=dur;beat++;
+ }
+}
+setInterval(music,30);
+let state='menu',n=0,lv=build(0),p,press=false,queued=0,got,check=false,deaths=0,parts=[],wait=0;
+function reset(){
+ p={x:check?lv.half:0,y:0,vy:0,ground:true};got=check?got:new Set();state='play';wait=0;beat=0;parts=[];queued=0
+}
+function start(i){audio();play('click');n=i;lv=build(i);check=false;deaths=0;got=new Set();$('menu').style.display='none';reset()}
+function menu(text){
+ state='menu';press=false;$('menu').style.display='flex';if(text)$('msg').textContent=text;
+ const g=$('grid');g.innerHTML='';
+ L.forEach((l,i)=>{const b=document.createElement('button');b.innerHTML=(i+1)+'<small>'+('★'.repeat(save.stars[i]||0)||'&nbsp;')+'</small>';b.disabled=i>=save.open;b.title=l[0];b.onclick=()=>start(i);g.appendChild(b)})
+}
+$('home').onclick=()=>menu('Escolha uma fase.');
+$('mute').onclick=()=>{muted=!muted;audio();$('mute').textContent=muted?'🔇':'🔊'};
+const down=()=>{audio();press=true;queued=.12},up=()=>press=false;
+C.addEventListener('pointerdown',e=>{e.preventDefault();down()});addEventListener('pointerup',up);addEventListener('pointercancel',up);
+addEventListener('keydown',e=>{if(e.code=='Space'||e.code=='ArrowUp'){e.preventDefault();if(!e.repeat)down()}});addEventListener('keyup',up);
+function burst(c){for(let i=0;i<24;i++)parts.push({x:p.x+.4,y:p.y+.4,vx:(Math.random()-.5)*9,vy:Math.random()*9-2,c,t:.8})}
+let acc=0,last=0;
+function tick(dt){
+ if(state=='dead'){wait-=dt;if(wait<=0)reset()}
+ if(state!='play')return;
+ p.jumped=false;const dead=step(p,lv,n,dt,press||queued>0);queued-=dt;
+ if(p.jumped){queued=0;play('jump')}
+ if(p.x>=lv.half&&!check&&!dead){check=true;play('click')}
+ lv.stars.forEach((s,i)=>{if(!got.has(i)&&Math.abs(p.x+.4-s.x)<.9&&Math.abs(p.y+.4-s.y)<1){got.add(i);play('star')}});
+ if(dead){state='dead';wait=.8;deaths++;burst('#fff');play('die');navigator.vibrate&&navigator.vibrate(60);return}
+ if(p.x>=lv.end){
+  save.stars[n]=Math.max(save.stars[n]||0,got.size);save.open=Math.max(save.open,Math.min(10,n+2));store();play('win');
+  menu(n==9?'🏆 Você zerou o Salto Neon!':'Fase '+(n+1)+' completa! '+got.size+'/3 estrelas, '+deaths+' quedas. Toque na fase '+(n+2)+'.')}
+}
+function draw(t){
+ const l=L[n],c=l[3],cam=(p?p.x:0)-2.2,sx=x=>(x-cam)*U,sy=y=>GY-y*U;
+ X.shadowBlur=0;X.fillStyle=l[2];X.fillRect(0,0,W,H);
+ X.fillStyle=c;X.globalAlpha=.35;for(let i=0;i<40;i++){const x=((i*137-cam*U*.15)%W+W)%W;X.fillRect(x,(i*89)%(GY*.8),2,2)}
+ X.globalAlpha=.12;for(let i=0;i<9;i++){const w=W/7,x=((i*w*1.3-cam*U*.35)%(w*11.7)+w*11.7)%(w*11.7)-w;const h=50+(i*71)%130;X.fillRect(x,GY-h,w,h)}
+ X.globalAlpha=1;X.fillStyle='#000a';X.fillRect(0,GY,W,H-GY);X.fillStyle=c;X.fillRect(0,GY,W,3);
+ X.shadowColor=c;X.shadowBlur=10;
+ for(const q of lv.o){
+  const x=sx(q.x);if(x>W||x+q.w*U<0)continue;
+  if(q.k=='P'){X.shadowBlur=0;X.fillStyle=l[2];X.fillRect(x,GY,q.w*U,H-GY);X.fillStyle=c;X.fillRect(x-2,GY,3,U);X.fillRect(x+q.w*U,GY,3,U);X.shadowBlur=10}
+  else if(q.k=='S'){X.fillStyle=c;for(let i=0;i<q.w;i++){X.beginPath();X.moveTo(x+i*U,GY);X.lineTo(x+(i+.5)*U,GY-U*.8);X.lineTo(x+(i+1)*U,GY);X.fill()}}
+  else{X.fillStyle='#0009';X.strokeStyle=c;X.lineWidth=3;X.fillRect(x,GY-U,q.w*U,U);X.strokeRect(x,GY-U,q.w*U,U)}
+ }
+ X.fillStyle='#ff5';X.shadowColor='#ff5';X.textAlign='center';X.textBaseline='middle';X.font=U+'px system-ui';
+ lv.stars.forEach((s,i)=>{if(!got||!got.has(i))X.fillText('★',sx(s.x),sy(s.y)+Math.sin(t/200)*3)});
+ X.fillStyle=c;X.fillRect(sx(lv.end),0,6,GY);
+ if(p&&state=='play'){X.save();X.translate(sx(p.x+.4),sy(p.y+.4));if(!p.ground)X.rotate(p.x*1.8);X.fillStyle='#fff';X.shadowColor=c;X.shadowBlur=18;X.fillRect(-U*.4,-U*.4,U*.8,U*.8);X.fillStyle=l[2];X.fillRect(-U*.18,-U*.15,U*.12,U*.2);X.fillRect(U*.12,-U*.15,U*.12,U*.2);X.restore()}
+ X.shadowBlur=0;for(const a of parts){X.fillStyle=a.c;X.fillRect(sx(a.x),sy(a.y),5,5)}
+ if(state!='menu'){X.fillStyle='#fff';X.textAlign='left';X.font='bold 16px system-ui';X.fillText('Fase '+(n+1)+' · '+l[0],12,68);X.fillText('★ '+got.size+'/3',12,90);
+  X.fillStyle='#fff3';X.fillRect(12,104,W-24,8);X.fillStyle=c;X.fillRect(12,104,(W-24)*Math.min(1,p.x/lv.end),8);
+  X.fillStyle=check?'#ff5':'#fff';X.fillRect(12+(W-24)*lv.half/lv.end,101,3,14)}
+}
+function loop(t){
+ const d=Math.min(.05,(t-last)/1000||0);last=t;acc+=d;
+ while(acc>=1/120){tick(1/120);acc-=1/120;for(const a of parts){a.x+=a.vx/120;a.y+=a.vy/120;a.vy-=20/120;a.t-=1/120}}
+ parts=parts.filter(a=>a.t>0);draw(t);requestAnimationFrame(loop)
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden){press=false;if(state!='menu')menu('Jogo pausado. Escolha uma fase.');AC&&AC.suspend()}});
+menu();requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
